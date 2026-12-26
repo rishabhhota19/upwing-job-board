@@ -1,0 +1,79 @@
+{
+  "agent_id": "job-search-agent",
+  "name": "Job Search Agent",
+  "version": "1.0.0",
+  "description": "Deep autonomous discovery agent that searches live Naukri listings via visible Playwright Chromium and SerpApi, reads full job descriptions, applies learned negative-feedback filters, pauses on CAPTCHA/login, and dispatches verified JD batches via A2A.",
+  "runtime": {
+    "framework": "deepagents",
+    "version": "0.2.8",
+    "constructor": "create_deep_agent",
+    "model_tier": "primary_flash",
+    "fallback_chain_ref": "model_policy.json"
+  },
+  "transport": {
+    "protocol": "a2a-local-v1",
+    "endpoint": "local://a2a/job-search-agent",
+    "health_url": "http://127.0.0.1:8765/api/a2a/agents"
+  },
+  "capabilities": {
+    "streaming": true,
+    "push_notifications": true,
+    "state_transition_history": true,
+    "persistent_memory": true,
+    "human_in_the_loop_interrupt": true,
+    "parallel_subagents": true
+  },
+  "skills": [
+    {
+      "id": "discover_jobs",
+      "name": "Multi-Source Job Discovery & Full JD Reader",
+      "description": "Queries Naukri (visible Chromium) and SerpApi (google_jobs + site:naukri.com/job-listings), deduplicates canonical job IDs, skips dismissed/applied jobs, reads full JDs, and routes raw_jds.v1 to job-scoring-agent.",
+      "input_modes": ["application/json"],
+      "output_modes": ["application/json", "text/markdown"],
+      "accepted_task_schemas": ["search.request.v1"],
+      "emitted_artifact_schemas": ["job_batch.raw_jds.v1"]
+    }
+  ],
+  "tools": [
+    "search_naukri_playwright",
+    "fetch_naukri_jd_playwright",
+    "search_serpapi_google_jobs",
+    "search_serpapi_naukri_site",
+    "read_sanitized_resume",
+    "recall_user_preferences",
+    "check_job_dedup",
+    "dispatch_a2a_task"
+  ],
+  "subagents": [
+    {
+      "name": "naukri-playwright-scout",
+      "tools": ["search_naukri_playwright", "fetch_naukri_jd_playwright", "check_job_dedup"]
+    },
+    {
+      "name": "serpapi-scout",
+      "tools": ["search_serpapi_google_jobs", "search_serpapi_naukri_site", "check_job_dedup"]
+    }
+  ],
+  "memory_namespaces": {
+    "read": [
+      ["preferences", "{user_id}", "negative_rules"],
+      ["preferences", "{user_id}", "dismissed_jobs"],
+      ["preferences", "{user_id}", "company_signals"],
+      ["preferences", "{user_id}", "positive_signals"]
+    ],
+    "write": [
+      ["state", "{user_id}", "seen_jobs"],
+      ["runs", "{run_id}", "search_notes"]
+    ],
+    "store_backend_prefix": "/memories/"
+  },
+  "guardrails": {
+    "headless": false,
+    "captcha_bypass": false,
+    "password_storage": false,
+    "pii_allowed_in_prompts": false,
+    "max_serpapi_calls_per_run": 6,
+    "max_jd_reads_per_run": 30,
+    "tool_token_eviction_limit": 20000
+  }
+}

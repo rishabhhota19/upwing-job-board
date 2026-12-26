@@ -1,0 +1,61 @@
+{
+  "agent_id": "job-scoring-agent",
+  "name": "Job Scoring Agent",
+  "version": "1.0.0",
+  "description": "Autonomous LangGraph ReAct agent that reads full job descriptions and a PII-stripped resume, applies learned preference memory (capped soft delta), validates 100% batch coverage and zero fabricated skills, and dispatches scored.v1 artifacts via A2A.",
+  "runtime": {
+    "framework": "langgraph",
+    "version": "1.0.5",
+    "pattern": "StateGraph + bind_tools + ToolNode + tools_condition",
+    "model_tier": "reasoning_or_primary_flash",
+    "fallback_chain_ref": "model_policy.json"
+  },
+  "transport": {
+    "protocol": "a2a-local-v1",
+    "endpoint": "local://a2a/job-scoring-agent",
+    "health_url": "http://127.0.0.1:8765/api/a2a/agents"
+  },
+  "capabilities": {
+    "streaming": true,
+    "push_notifications": true,
+    "state_transition_history": true,
+    "persistent_memory": true,
+    "human_in_the_loop_interrupt": false,
+    "parallel_subagents": false
+  },
+  "skills": [
+    {
+      "id": "score_job_batch",
+      "name": "Grounded Resume-to-JD Confidence Scoring",
+      "description": "Evaluates candidate JDs in verified batches of 5-8 on a 0-100 rubric using only verified resume evidence plus bounded user-preference memory adjustments. Dispatches scored.v1 to writer-agent.",
+      "input_modes": ["application/json"],
+      "output_modes": ["application/json"],
+      "accepted_task_schemas": ["job_batch.raw_jds.v1"],
+      "emitted_artifact_schemas": ["job_batch.scored.v1"]
+    }
+  ],
+  "tools": [
+    "read_sanitized_resume",
+    "recall_user_preferences",
+    "write_job_scores_batch",
+    "dispatch_a2a_task"
+  ],
+  "memory_namespaces": {
+    "read": [
+      ["preferences", "{user_id}", "negative_rules"],
+      ["preferences", "{user_id}", "positive_signals"],
+      ["preferences", "{user_id}", "company_signals"]
+    ],
+    "write": [
+      ["audit", "{run_id}", "score_rationale"]
+    ]
+  },
+  "guardrails": {
+    "pii_allowed_in_prompts": false,
+    "ctc_allowed_in_prompts": false,
+    "no_fake_skills_validator": true,
+    "batch_size": 6,
+    "require_full_id_coverage": true,
+    "max_preference_delta_abs": 20
+  }
+}

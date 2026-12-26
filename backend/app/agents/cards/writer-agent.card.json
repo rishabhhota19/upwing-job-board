@@ -1,0 +1,65 @@
+{
+  "agent_id": "writer-agent",
+  "name": "Writer & Sync Agent",
+  "version": "1.0.0",
+  "description": "Autonomous LangGraph ReAct agent that filters score > 80 matches, performs two-way Google Sheets + local .xlsx mirror synchronization, refreshes resume-grounded Naukri Optimizer recommendations, and emits dashboard refresh SSE events.",
+  "runtime": {
+    "framework": "langgraph",
+    "version": "1.0.5",
+    "pattern": "StateGraph + bind_tools + ToolNode + tools_condition",
+    "model_tier": "primary_flash",
+    "fallback_chain_ref": "model_policy.json"
+  },
+  "transport": {
+    "protocol": "a2a-local-v1",
+    "endpoint": "local://a2a/writer-agent",
+    "health_url": "http://127.0.0.1:8765/api/a2a/agents"
+  },
+  "capabilities": {
+    "streaming": true,
+    "push_notifications": true,
+    "state_transition_history": true,
+    "persistent_memory": true,
+    "human_in_the_loop_interrupt": false,
+    "parallel_subagents": false
+  },
+  "skills": [
+    {
+      "id": "publish_and_sync",
+      "name": "Top-Match Export, Two-Way Sheet Sync & Naukri Optimizer",
+      "description": "Filters score > 80, writes clickable Naukri links and descriptions to Google Sheets + .xlsx mirror, reconciles user-edited statuses back into SQLite, updates Naukri Optimizer without fabricating skills, and triggers dashboard refresh.",
+      "input_modes": ["application/json"],
+      "output_modes": ["application/json", "text/markdown"],
+      "accepted_task_schemas": ["job_batch.scored.v1", "sheet.pull_only.v1"],
+      "emitted_artifact_schemas": ["run.summary_and_optimizer.v1"]
+    }
+  ],
+  "tools": [
+    "read_sanitized_resume",
+    "recall_user_preferences",
+    "pull_sheet_status_updates",
+    "sync_jobs_to_sheets",
+    "update_naukri_optimizer",
+    "refresh_dashboard_snapshot"
+  ],
+  "memory_namespaces": {
+    "read": [
+      ["preferences", "{user_id}", "negative_rules"],
+      ["preferences", "{user_id}", "dismissed_jobs"],
+      ["state", "{user_id}", "applied_jobs"],
+      ["state", "{user_id}", "sheet_sync_state"]
+    ],
+    "write": [
+      ["state", "{user_id}", "sheet_sync_state"],
+      ["optimizer", "{user_id}", "snapshots"]
+    ]
+  },
+  "guardrails": {
+    "top_match_min_score_exclusive": 80,
+    "formula_injection_escape": true,
+    "atomic_xlsx_write": true,
+    "respect_user_owned_sheet_columns": true,
+    "no_fake_skills_in_optimizer": true,
+    "pii_allowed_in_sheet": false
+  }
+}

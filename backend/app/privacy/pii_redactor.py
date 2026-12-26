@@ -17,7 +17,29 @@ PHONE_RE = re.compile(
 )
 # Narrow guard so year ranges like 2022 - 2025 or canonical job IDs (naukri:251226009099) are NOT flagged as phones
 _YEAR_RANGE_RE = re.compile(r"^(?:19|20)\d{2}[\s.\-–]+(?:19|20)\d{2}$")
-_CANON_ID_RE = re.compile(r"\b(?:naukri|ext):\d{6,}\b", re.I)
+_ALL_YEARS_RE = re.compile(r"^(?:(?:19|20)\d{2}[\s.\-–,/]+)+(?:19|20)\d{2}$")
+_URL_JOB_SLUG_RE = re.compile(r"job-listings-[^\s\"?#]*$", re.I)
+
+
+def _is_ignored_phone_match(text: str, match: re.Match) -> bool:
+    raw = match.group(0).strip()
+    start = match.start()
+    prefix = text[max(0, start - 10) : start].lower()
+    if prefix.endswith("naukri:") or prefix.endswith("ext:"):
+        return True
+    # Ignore numeric job IDs at the tail of Naukri URLs
+    wider_prefix = text[max(0, start - 120) : start]
+    if _URL_JOB_SLUG_RE.search(wider_prefix):
+        return True
+    if _YEAR_RANGE_RE.match(raw) or _ALL_YEARS_RE.match(raw):
+        return True
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) < 10 or len(digits) > 15:
+        return True
+    # Reject strings made purely of 4-digit years joined by separators
+    if len(digits) % 4 == 0 and all(digits[i : i + 2] in ("19", "20") for i in range(0, len(digits), 4)):
+        return True
+    return False
 
 CTC_LINE_RE = re.compile(
     r"(?i)\b(?:current\s*ctc|expected\s*ctc|ectc|cctc|current\s*salary|expected\s*salary|"
@@ -46,17 +68,8 @@ def _strip_phones(text: str) -> Tuple[str, int]:
 
     def repl(match: re.Match) -> str:
         nonlocal count
-        raw = match.group(0).strip()
-        start = match.start()
-        prefix = text[max(0, start - 10) : start].lower()
-        if prefix.endswith("naukri:") or prefix.endswith("ext:"):
-            return raw
-        digits = re.sub(r"\D", "", raw)
-        if _YEAR_RANGE_RE.match(raw):
-            return raw
-        if len(digits) < 10 or len(digits) > 15:
-            return raw
-        # Reject pure repeated zero/low precision numbers
+        if _is_ignored_phone_match(text, match):
+            return match.group(0)
         count += 1
         return "[REDACTED_PHONE]"
 
@@ -135,13 +148,7 @@ def scan_for_pii(text: str) -> List[str]:
     if API_KEY_RE.search(text):
         findings.append("secret_key_detected")
     for m in PHONE_RE.finditer(text):
-        raw = m.group(0).strip()
-        start = m.start()
-        prefix = text[max(0, start - 10) : start].lower()
-        if prefix.endswith("naukri:") or prefix.endswith("ext:"):
-            continue
-        digits = re.sub(r"\D", "", raw)
-        if not _YEAR_RANGE_RE.match(raw) and 10 <= len(digits) <= 15:
+        if not _is_ignored_phone_match(text, m):
             findings.append("phone_detected")
             break
     if CTC_LINE_RE.search(text):
@@ -149,7 +156,7 @@ def scan_for_pii(text: str) -> List[str]:
     return findings
 
 
-def assert_no_pii(text: str) -> None:
+def assert_no_pii(text: str, label: str = "LLM payload") -> None:
     leaks = scan_for_pii(text)
     if leaks:
-        raise ValueError(f"PII firewall blocked LLM payload: {leaks}")
+        raise ValueError(f"PII firewall blocked {label}: {leaks}")

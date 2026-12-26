@@ -74,18 +74,20 @@ def build_scoring_react_graph(model_name: str | None = None):
 
 
 def _score_batch_with_gemini(batch: List[Dict[str, Any]], resume_json: Dict[str, Any], expectations: Dict[str, Any]) -> tuple[List[Dict[str, Any]], str]:
+    def _clean_pub(val: Any, limit: int = 2600) -> str:
+        return redact_text(str(val or "")[:limit], strip_ctc=False, strip_address=False)[0]
+
     compact_jobs = [
         {
             "job_id": j["job_id"],
-            "title": j["title"],
-            "company": j["company"],
-            "location_badge": j.get("location_badge", ""),
-            "location_jd_caveat": j.get("location_jd_caveat", ""),
-            "exp_badge": j.get("exp_badge", ""),
+            "title": _clean_pub(j.get("title"), 200),
+            "company": _clean_pub(j.get("company"), 150),
+            "location_badge": _clean_pub(j.get("location_badge"), 150),
+            "location_jd_caveat": _clean_pub(j.get("location_jd_caveat"), 250),
+            "exp_badge": _clean_pub(j.get("exp_badge"), 80),
             "exp_body_min": j.get("exp_body_min"),
             "exp_body_max": j.get("exp_body_max"),
-            # Strip stray HR phone/email inside public JD prose (keep public salary text intact)
-            "jd_text": redact_text((j.get("jd_text") or j.get("snippet", ""))[:2600], strip_ctc=False, strip_address=False)[0],
+            "jd_text": _clean_pub(j.get("jd_text") or j.get("snippet", ""), 2600),
         }
         for j in batch
     ]
@@ -103,15 +105,15 @@ def _score_batch_with_gemini(batch: List[Dict[str, Any]], resume_json: Dict[str,
         "project_bullets": resume_json.get("project_bullets", [])[:15],
     }
     # Strict PII firewall on user's private data AND full serialized payload
-    assert_no_pii(json.dumps(resume_payload, ensure_ascii=False))
-    assert_no_pii(json.dumps(user_exp_public, ensure_ascii=False))
+    assert_no_pii(json.dumps(resume_payload, ensure_ascii=False), label="resume")
+    assert_no_pii(json.dumps(user_exp_public, ensure_ascii=False), label="expectations")
     prompt = json.dumps({
         "task": "Score every job in `jobs` using the 0-100 rubric strictly grounded in `resume`.",
         "user_expectations_public": user_exp_public,
         "resume": resume_payload,
         "jobs": compact_jobs,
     }, ensure_ascii=False)
-    assert_no_pii(prompt)
+    assert_no_pii(prompt, label="scoring_prompt")
 
     def _invoke(llm, model_name: str):
         try:

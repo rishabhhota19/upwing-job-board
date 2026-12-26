@@ -59,8 +59,10 @@ def test_pii_redactor_strips_private_fields_and_preserves_years():
     assert counts["secrets_removed"] == 1
     assert scan_for_pii(redacted) == []
     assert_no_pii(redacted)
-    # Canonical Naukri job IDs (12 digits) must NOT trigger phone_detected!
+    # Canonical Naukri job IDs, URL slugs, and adjacent year ranges must NOT trigger phone_detected!
     assert scan_for_pii('{"job_id": "naukri:251226009099"}') == []
+    assert scan_for_pii('{"url": "https://www.naukri.com/job-listings-ai-engineer-231226030918"}') == []
+    assert scan_for_pii('{"bullets": ["2021-2022 2023-2024"]}') == []
     assert scan_for_pii("Call +91 98765 43210") == ["phone_detected"]
 
 

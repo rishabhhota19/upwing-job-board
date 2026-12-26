@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from .agents.runtime import register_all_agents
-from .api import routes_jobs, routes_misc, routes_profile, routes_runs, routes_settings
+from .api import routes_auth, routes_jobs, routes_misc, routes_profile, routes_runs, routes_settings
 from .config import APP_VERSION, ensure_dirs, get_allowed_hosts, get_or_create_csrf_token, is_showcase_mode
 from .db import get_conn, init_db
 from .demo_seed import seed_demo_data
@@ -57,6 +57,19 @@ async def loopback_and_security_headers(request: Request, call_next):
         origin = request.headers.get("origin")
         if origin and not any(origin.startswith(p) for p in ("http://127.0.0.1", "http://localhost")):
             return JSONResponse(status_code=403, content={"detail": "Cross-origin mutation blocked."})
+
+    # Password access gate for all protected /api/* routes (never exposes data before unlock!)
+    path = request.url.path
+    public_api = (
+        "/api/health",
+        "/api/auth/status",
+        "/api/auth/unlock",
+        "/api/auth/logout",
+        "/api/auth/request-access",
+    )
+    if path.startswith("/api/") and path not in public_api and not routes_auth.is_request_authenticated(request):
+        return JSONResponse(status_code=401, content={"detail": "Access password required."})
+
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
@@ -84,6 +97,7 @@ def health():
     }
 
 
+app.include_router(routes_auth.router)
 app.include_router(routes_profile.router)
 app.include_router(routes_settings.router)
 app.include_router(routes_runs.router)

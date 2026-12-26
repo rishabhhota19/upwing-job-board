@@ -5,6 +5,7 @@ import {
   Download,
   FileSpreadsheet,
   LayoutDashboard,
+  Lock,
   Play,
   RefreshCw,
   Search,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   UserCheck,
 } from "lucide-react";
+import { AccessGate } from "./components/AccessGate";
 import { JobCard } from "./components/JobCard";
 import { TraceDrawer } from "./components/TraceDrawer";
 import { api } from "./lib/api";
@@ -34,6 +36,11 @@ const FILTER_TABS = [
 ];
 
 export default function App() {
+  const [authChecked, setAuthChecked] = useState(false);
+  const [gateEnabled, setGateEnabled] = useState(false);
+  const [passwordConfigured, setPasswordConfigured] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
+
   const [view, setView] = useState<View>("board");
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -70,13 +77,34 @@ export default function App() {
     setMemoryVersion(m.memory_snapshot_version);
   }, []);
 
-  useEffect(() => {
-    loadMeta();
-  }, [loadMeta]);
+  const checkAuth = useCallback(async () => {
+    try {
+      const a = await api.authStatus();
+      setGateEnabled(a.gate_enabled);
+      setPasswordConfigured(a.password_configured);
+      setAuthenticated(a.authenticated);
+    } catch {
+      setAuthenticated(false);
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
 
   useEffect(() => {
-    loadJobs();
-  }, [loadJobs]);
+    checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (authChecked && authenticated) {
+      loadMeta();
+    }
+  }, [authChecked, authenticated, loadMeta]);
+
+  useEffect(() => {
+    if (authChecked && authenticated) {
+      loadJobs();
+    }
+  }, [authChecked, authenticated, loadJobs]);
 
   useEffect(() => {
     return () => {
@@ -230,6 +258,27 @@ export default function App() {
     },
   ];
 
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0B1120] text-xs text-slate-400">
+        Loading UPwing...
+      </div>
+    );
+  }
+
+  if (gateEnabled && !authenticated) {
+    return (
+      <AccessGate
+        passwordConfigured={passwordConfigured}
+        onUnlocked={async () => {
+          await checkAuth();
+          await loadMeta();
+          await loadJobs();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen bg-[#F4F6FA]">
       {/* Sidebar */}
@@ -284,6 +333,17 @@ export default function App() {
           <p className="pt-1 text-[10px] text-slate-500">
             Zero auto-apply · No passwords · Loopback only
           </p>
+          {gateEnabled && (
+            <button
+              onClick={async () => {
+                await api.logout();
+                setAuthenticated(false);
+              }}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              <Lock className="h-3 w-3" /> Lock Board
+            </button>
+          )}
         </div>
       </aside>
 

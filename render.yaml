@@ -8,6 +8,14 @@ services:
     envVars:
       - key: SHOWCASE_MODE
         value: "true"
+      - key: OWNER_EMAIL
+        value: "rishabhhota19@gmail.com"
+      - key: APP_ACCESS_PASSWORD
+        sync: false # Set securely in Render Dashboard to unlock the first screen!
+      - key: RESEND_API_KEY
+        sync: false # Optional (recommended for Render Free HTTPS email delivery)
+      - key: SMTP_APP_PASSWORD
+        sync: false # Optional (Gmail App Password fallback)
       - key: GEMINI_API_KEY
         sync: false # Set securely in Render Dashboard Environment Variables
       - key: SERPAPI_API_KEY

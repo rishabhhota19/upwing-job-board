@@ -25,6 +25,35 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  authStatus: () =>
+    req<{ gate_enabled: boolean; password_configured: boolean; authenticated: boolean; mailer_ready: boolean; owner_email_hint: string }>("/api/auth/status"),
+
+  unlock: (password: string) =>
+    req<{ ok: boolean; authenticated: boolean }>("/api/auth/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    }),
+
+  logout: () => req<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  requestAccess: (payload: {
+    name: string;
+    email: string;
+    company: string;
+    role_type: "Recruiter / HR" | "Hiring Manager" | "Founder / CTO" | "Engineer / Peer" | "Other";
+    reason: string;
+    note?: string;
+  }) =>
+    req<{ ok: boolean; email_sent: boolean; channel: string; mailto_url: string; message: string }>(
+      "/api/auth/request-access",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }
+    ),
+
   health: () => req<{ ok: boolean; version: string; playwright_ok: boolean; model_policy_ready: boolean }>("/api/health"),
 
   getProfile: (includePrivate = false) =>

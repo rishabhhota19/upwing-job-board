@@ -495,3 +495,56 @@ def test_headless_cloud_captcha_stops_playwright_without_dead_end(isolated_env, 
     assert [j["job_id"] for j in arts[0]["parts"][0]["content"]["jobs"]] == ["naukri:999999"]
 
 
+def test_access_gate_and_request_access_email_flow(isolated_env, monkeypatch):
+    """Verify SHOWCASE_MODE password gate locks /api/*, unlocks via HttpOnly cookie, and logs/emails requests."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("SHOWCASE_MODE", "true")
+    monkeypatch.setenv("APP_ACCESS_PASSWORD", "test-secret-2026")
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_APP_PASSWORD", raising=False)
+
+    client = TestClient(app)
+
+    st = client.get("/api/auth/status").json()
+    assert st["gate_enabled"] is True and st["authenticated"] is False
+
+    # Protected routes blocked while locked!
+    assert client.get("/api/jobs").status_code == 401
+    assert client.get("/api/settings/status").status_code == 401
+
+    # Wrong password rejected
+    assert client.post("/api/auth/unlock", json={"password": "wrong"}).status_code == 401
+
+    # Quick-click Request Access works while locked & persists + returns mailto fallback
+    req = client.post(
+        "/api/auth/request-access",
+        json={
+            "name": "Priya",
+            "email": "priya@acme.ai",
+            "company": "Acme AI",
+            "role_type": "Recruiter / HR",
+            "reason": "Hiring for an AI / ML role",
+            "note": "Found your GitHub repo",
+        },
+    )
+    assert req.status_code == 200
+    assert req.json()["ok"] is True
+    assert "mailto:rishabhhota19@gmail.com" in req.json()["mailto_url"]
+
+    # Right password unlocks with HttpOnly cookie
+    ok = client.post("/api/auth/unlock", json={"password": "test-secret-2026"})
+    assert ok.status_code == 200
+    assert client.get("/api/jobs").status_code == 200
+
+    # Owner can inspect saved access request after unlock
+    reqs = client.get("/api/auth/access-requests").json()["items"]
+    assert len(reqs) == 1
+    assert reqs[0]["company"] == "Acme AI" and reqs[0]["is_hr"] is True
+
+    # Logout re-locks
+    client.post("/api/auth/logout")
+    assert client.get("/api/jobs").status_code == 401
+
+

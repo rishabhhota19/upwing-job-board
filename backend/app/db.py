@@ -191,6 +191,21 @@ CREATE TABLE IF NOT EXISTS app_meta (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS access_requests (
+    request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    company TEXT NOT NULL,
+    role_type TEXT NOT NULL,
+    is_hr INTEGER DEFAULT 0,
+    reason TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    email_sent INTEGER DEFAULT 0,
+    delivery_channel TEXT DEFAULT 'pending',
+    client_ip TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 CREATE INDEX IF NOT EXISTS idx_jobs_company_norm ON jobs(company_norm);
 CREATE INDEX IF NOT EXISTS idx_scores_job_run ON job_scores(job_id, run_id);

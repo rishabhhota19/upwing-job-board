@@ -10,6 +10,7 @@ Uses every live-verified Naukri selector from 02_TOOLS_LIST.md:
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import time
@@ -19,6 +20,23 @@ from urllib.parse import quote_plus
 from langchain_core.tools import tool
 from playwright.sync_api import sync_playwright
 from pydantic import BaseModel, Field
+
+from ..config import is_showcase_mode
+
+
+def should_run_headless() -> bool:
+    """Use visible Chromium on local desktops; headless shell in Docker / no-display Linux."""
+    if is_showcase_mode():
+        return True
+    if os.name != "nt" and not os.environ.get("DISPLAY"):
+        return True
+    return False
+
+
+def _launch_args(headless: bool) -> List[str]:
+    if headless:
+        return ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"]
+    return []
 
 from .parsers import (
     canonical_job_id,
@@ -116,7 +134,7 @@ def run_naukri_search_sync(
     warnings: List[str] = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
+        browser = p.chromium.launch(headless=headless, args=_launch_args(headless))
         context = browser.new_context(viewport={"width": 1280, "height": 860})
         page = context.new_page()
         page.set_default_timeout(20000)
@@ -240,7 +258,7 @@ def fetch_naukri_jd_sync(job_url: str, location_badge: str = "", headless: bool 
     """Read full JD from a single Naukri job page in visible Chromium (zero bypass)."""
     t0 = time.perf_counter()
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
+        browser = p.chromium.launch(headless=headless, args=_launch_args(headless))
         context = browser.new_context(viewport={"width": 1280, "height": 860})
         page = context.new_page()
         page.set_default_timeout(20000)
@@ -351,7 +369,7 @@ def search_naukri_playwright(
             job_age_days=job_age_days,
             max_pages=max_pages,
             exclude_job_ids=exclude_job_ids,
-            headless=False,
+            headless=should_run_headless(),
         )
         return json.dumps({
             "ok": res["ok"],
@@ -376,7 +394,7 @@ def search_naukri_playwright(
 def fetch_naukri_jd_playwright(job_url: str, location_badge: str = "") -> str:
     """Open a Naukri job page in visible Chromium and return full JD text + parsed YoE/location caveats."""
     try:
-        res = fetch_naukri_jd_sync(job_url=job_url, location_badge=location_badge, headless=False)
+        res = fetch_naukri_jd_sync(job_url=job_url, location_badge=location_badge, headless=should_run_headless())
         return json.dumps({
             "ok": res["ok"],
             "tool": "fetch_naukri_jd_playwright",

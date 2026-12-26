@@ -397,3 +397,49 @@ def test_repeat_run_skips_seen_and_obeys_preferences(isolated_env, monkeypatch):
     assert dispatched_ids == ["naukri:777777"]
 
 
+def test_search_falls_back_to_serpapi_when_playwright_missing(isolated_env, monkeypatch):
+    """Ensure cloud containers without Playwright Chromium do not crash — gracefully fall back to SerpApi."""
+    from app.a2a.router import a2a_router
+    from app.a2a.schemas import A2ATaskEnvelope
+    from app.agents import search_agent
+    from app.db import get_conn, utc_now_iso
+    from app.llm.model_router import model_router
+
+    now = utc_now_iso()
+    monkeypatch.setenv("SERPAPI_API_KEY", "DUMMY_SERP_KEY_FOR_TEST")
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO profile(user_id, resume_filename, resume_raw_text, resume_sanitized_json, pii_redaction_report_json, updated_at) "
+            "VALUES ('default', 'cv.tex', 'raw', '{\"pii_redacted\": true, \"skills\": [\"Python\"], \"sanitized_text\": \"Python\"}', '{}', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO expectations(user_id, target_roles_json, locations_json, work_modes_json, years_experience, yoe_upper_buffer, included_titles_json, excluded_titles_json, max_job_age_days, max_jd_reads_per_run, max_serpapi_calls_per_run, updated_at) "
+            "VALUES ('default', '[\"AI Engineer\"]', '[\"Bengaluru\"]', '[\"Remote\"]', 2.0, 1.5, '[]', '[]', 3, 5, 4, ?)",
+            (now,),
+        )
+        conn.execute("INSERT INTO runs(run_id, status, memory_snapshot_version, started_at) VALUES ('run_fb', 'running', 1, ?)", (now,))
+
+    def broken_pw(*a, **kw):
+        raise RuntimeError("BrowserType.launch: Executable doesn't exist")
+
+    monkeypatch.setattr(search_agent, "run_naukri_search_sync", broken_pw)
+    monkeypatch.setattr(search_agent, "search_google_jobs_raw", lambda *a, **kw: {
+        "ok": True,
+        "from_cache": False,
+        "cards": [
+            {"job_id": "naukri:888888", "source": "serpapi_gjobs", "title": "AI Engineer Fallback", "company": "CloudCo", "company_norm": "cloudco", "location_badge": "Remote", "posted_age_days": 1, "apply_url": "https://www.naukri.com/job-listings-888888", "jd_text": "Remote Python AI role"}
+        ],
+    })
+    monkeypatch.setattr(search_agent, "search_naukri_site_raw", lambda *a, **kw: {"ok": True, "from_cache": False, "cards": []})
+    monkeypatch.setattr(model_router, "pick_model", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("skip planner")))
+
+    task = A2ATaskEnvelope(context_id="run_fb", from_agent="dashboard", to_agent="job-search-agent", skill_id="discover_jobs")
+    a2a_router.enqueue_task(task)
+    search_agent.handle_search_task(task, [])
+
+    arts = a2a_router.list_artifacts("run_fb")
+    dispatched_ids = [j["job_id"] for j in arts[0]["parts"][0]["content"]["jobs"]]
+    assert dispatched_ids == ["naukri:888888"]
+
+

@@ -40,6 +40,7 @@ from ..tools.playwright_naukri import (
     fetch_naukri_jd_sync,
     run_naukri_search_sync,
     search_naukri_playwright,
+    should_run_headless,
 )
 from ..tools.serpapi_tool import (
     search_google_jobs_raw,
@@ -226,31 +227,45 @@ def _deterministic_collect_and_dispatch(task: A2ATaskEnvelope, resume_after_capt
 
     # 1. Playwright live Naukri search across ALL target roles & locations, paginating up to 5 pages
     #    until we gather `max_jd_reads` genuinely NEW unseen jobs!
+    #    Gracefully falls back to SerpApi if Chromium isn't installed or fails in a cloud container.
+    headless_mode = should_run_headless()
+    playwright_unavailable = False
     max_pages_per_query = 5
     for role in roles:
-        if len(discovered_map) >= max_jd_reads or a2a_router.is_canceled(run_id):
+        if playwright_unavailable or len(discovered_map) >= max_jd_reads or a2a_router.is_canceled(run_id):
             break
         for loc in locations:
-            if len(discovered_map) >= max_jd_reads or a2a_router.is_canceled(run_id):
+            if playwright_unavailable or len(discovered_map) >= max_jd_reads or a2a_router.is_canceled(run_id):
                 break
             need = max_jd_reads - len(discovered_map)
             event_bus.emit(run_id, "tool.call", {
                 "agent_id": "job-search-agent",
                 "tool": "search_naukri_playwright",
                 "status": "working",
-                "summary": f"Searching NEW jobs on Naukri: '{role}' in '{loc}' (jobAge={job_age}d, modes={work_modes or 'any'}, need {need} more)",
+                "summary": f"Searching NEW jobs on Naukri: '{role}' in '{loc}' (jobAge={job_age}d, modes={work_modes or 'any'}, headless={headless_mode}, need {need} more)",
             })
-            res = run_naukri_search_sync(
-                keyword=role,
-                location=loc,
-                experience_years=yoe,
-                job_age_days=job_age,
-                max_pages=max_pages_per_query,
-                exclude_job_ids=list(seen_and_run_excluded),
-                headless=False,
-                work_modes=work_modes,
-                max_new_cards=max(10, need * 3),
-            )
+            try:
+                res = run_naukri_search_sync(
+                    keyword=role,
+                    location=loc,
+                    experience_years=yoe,
+                    job_age_days=job_age,
+                    max_pages=max_pages_per_query,
+                    exclude_job_ids=list(seen_and_run_excluded),
+                    headless=headless_mode,
+                    work_modes=work_modes,
+                    max_new_cards=max(10, need * 3),
+                )
+            except Exception as pe:
+                err_txt = f"{type(pe).__name__}: {str(pe)[:180]}"
+                event_bus.emit(run_id, "tool.call", {
+                    "agent_id": "job-search-agent",
+                    "tool": "search_naukri_playwright",
+                    "status": "warning",
+                    "summary": f"Playwright unavailable — falling back to SerpApi discovery ({err_txt}).",
+                })
+                playwright_unavailable = True
+                break
             if res.get("challenge_detected"):
                 payload = {"kind": "captcha_required", "url": res.get("challenge_url"), "reason": "Naukri CAPTCHA or login wall detected in visible Chromium. Solve manually, then click Resume."}
                 a2a_router.update_status(task.task_id, "input_required")
@@ -338,14 +353,16 @@ def _deterministic_collect_and_dispatch(task: A2ATaskEnvelope, resume_after_capt
             "summary": f"0 brand-new jobs left within last {job_age}d across {roles}. Tip: increase Max Job Age (e.g. 7 or 15 days) or add more roles.",
         })
 
-    # 3. Full JD reading via visible Chromium for Naukri URLs lacking full JD text
+    # 3. Full JD reading via Chromium for Naukri URLs lacking full JD text
     candidates = list(discovered_map.values())[:max_jd_reads]
     for card in candidates:
         if a2a_router.is_canceled(run_id):
             return
+        if playwright_unavailable:
+            break
         if "naukri.com/job-listings" in card["apply_url"].lower() and len(card.get("jd_text", "")) < 250:
             try:
-                jd = fetch_naukri_jd_sync(card["apply_url"], location_badge=card.get("location_badge", ""), headless=False)
+                jd = fetch_naukri_jd_sync(card["apply_url"], location_badge=card.get("location_badge", ""), headless=headless_mode)
                 if jd.get("challenge_detected"):
                     payload = {"kind": "captcha_required", "url": jd.get("challenge_url"), "reason": "Naukri CAPTCHA detected while reading a job description. Solve manually, then click Resume."}
                     a2a_router.update_status(task.task_id, "input_required")

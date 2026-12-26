@@ -22,9 +22,14 @@
 
 <br />
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-upwing--job--board.onrender.com-10B981?style=for-the-badge&logo=render&logoColor=white)](https://upwing-job-board.onrender.com)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-rishabhhota19%2Fupwing--job--board-181717?style=for-the-badge&logo=github)](https://github.com/rishabhhota19/upwing-job-board)
+
+<br />
+
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/rishabhhota19/upwing-job-board)
 
-*One-click public showcase (`SHOWCASE_MODE=true`, synthetic demo data + `GEMINI_API_KEY` secret — personal Google Sheets OAuth excluded).*
+*Live public showcase (`SHOWCASE_MODE=true`, synthetic demo data + encrypted `GEMINI_API_KEY` — personal Google Sheets OAuth excluded; first visit may take ~30–60s to wake Render free tier).*
 
 </div>
 

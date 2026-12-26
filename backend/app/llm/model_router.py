@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, List, TypeVar
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from ..config import get_secret
-from .model_probe import load_model_policy, suppress_shadow_env_keys
+from .model_probe import list_live_models, load_model_policy, suppress_shadow_env_keys
 
 T = TypeVar("T")
 
@@ -19,11 +19,39 @@ class AllModelsExhaustedError(RuntimeError):
 
 
 class ModelRouter:
-    """Rotates across verified free-tier models from model_policy.json with cooldown tracking."""
+    """Rotates across verified free-tier models from model_policy.json with cooldown tracking.
+
+    On fresh cloud containers (e.g. Render /tmp) where model_policy.json has not been generated
+    yet, dynamically discovers live /v1beta/models using GEMINI_API_KEY so runs never fail with
+    'No verified Gemini model policy found'.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._cooldown_until: Dict[str, float] = {}
+        self._bootstrap_chain: List[str] = []
+        self._bootstrap_at: float = 0.0
+
+    def _discover_bootstrap_chain(self) -> List[str]:
+        api_key = get_secret("GEMINI_API_KEY")
+        if not api_key:
+            return []
+        now = time.time()
+        with self._lock:
+            if self._bootstrap_chain and now - self._bootstrap_at < 600:
+                return list(self._bootstrap_chain)
+        listing = list_live_models(api_key)
+        names: List[str] = []
+        if listing.get("ok"):
+            # Prefer fast free-tier Flash-Lite & Flash models first during bootstrap until full probe saves policy
+            raw = [m["name"] for m in listing.get("models", [])]
+            preferred = [n for n in raw if any(k in n.lower() for k in ("3.5-flash-lite", "3.1-flash-lite", "3-flash-preview", "2.5-flash", "flash-lite-latest"))]
+            rest = [n for n in raw if n not in preferred and not any(bad in n.lower() for bad in ("argon", "neon", "carbon", "pro-preview"))]
+            names = (preferred + rest)[:8]
+        with self._lock:
+            self._bootstrap_chain = names
+            self._bootstrap_at = now
+        return list(names)
 
     def get_candidate_chain(self, prefer_scoring: bool = False) -> List[str]:
         policy = load_model_policy() or {}
@@ -35,6 +63,8 @@ class ModelRouter:
         for m in policy.get("fallback_chain", []):
             if m not in chain:
                 chain.append(m)
+        if not chain:
+            chain = self._discover_bootstrap_chain()
         if not chain:
             raise AllModelsExhaustedError(
                 "No verified Gemini model policy found. Configure GEMINI_API_KEY and click 'Probe Gemini Models' in Settings."

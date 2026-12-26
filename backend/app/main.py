@@ -12,10 +12,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from .agents.runtime import register_all_agents
 from .api import routes_auth, routes_jobs, routes_misc, routes_profile, routes_runs, routes_settings
-from .config import APP_VERSION, ensure_dirs, get_allowed_hosts, get_or_create_csrf_token, is_showcase_mode
+from .config import APP_VERSION, ensure_dirs, get_allowed_hosts, get_or_create_csrf_token, get_secret, is_showcase_mode
 from .db import get_conn, init_db
 from .demo_seed import seed_demo_data
-from .llm.model_probe import load_model_policy
+from .llm.model_probe import load_model_policy, run_live_model_probe
 from .memory.store import sync_preferences_markdown
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -32,6 +32,10 @@ async def lifespan(app: FastAPI):
             cnt = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         if cnt == 0:
             seed_demo_data()
+    # Auto-probe live Gemini models in background if GEMINI_API_KEY is configured and policy file is missing
+    if get_secret("GEMINI_API_KEY") and not load_model_policy():
+        import threading
+        threading.Thread(target=run_live_model_probe, kwargs={"max_candidates": 6}, daemon=True, name="auto-model-probe").start()
     yield
 
 

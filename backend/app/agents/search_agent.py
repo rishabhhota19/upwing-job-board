@@ -267,6 +267,17 @@ def _deterministic_collect_and_dispatch(task: A2ATaskEnvelope, resume_after_capt
                 playwright_unavailable = True
                 break
             if res.get("challenge_detected"):
+                if headless_mode:
+                    # Cloud/headless mode has no visible window for manual CAPTCHA solving (zero bypass!):
+                    # stop calling Playwright and continue cleanly via SerpApi discovery.
+                    event_bus.emit(run_id, "tool.call", {
+                        "agent_id": "job-search-agent",
+                        "tool": "search_naukri_playwright",
+                        "status": "warning",
+                        "summary": "Naukri gated the cloud IP (no visible browser to solve manually; zero bypass). Switching to SerpApi.",
+                    })
+                    playwright_unavailable = True
+                    break
                 payload = {"kind": "captcha_required", "url": res.get("challenge_url"), "reason": "Naukri CAPTCHA or login wall detected in visible Chromium. Solve manually, then click Resume."}
                 a2a_router.update_status(task.task_id, "input_required")
                 with get_conn() as conn:
@@ -364,6 +375,17 @@ def _deterministic_collect_and_dispatch(task: A2ATaskEnvelope, resume_after_capt
             try:
                 jd = fetch_naukri_jd_sync(card["apply_url"], location_badge=card.get("location_badge", ""), headless=headless_mode)
                 if jd.get("challenge_detected"):
+                    if headless_mode:
+                        # No visible browser in cloud mode (zero bypass!): stop further Naukri JD hits
+                        # and score collected cards from their snippets / SerpApi descriptions.
+                        event_bus.emit(run_id, "tool.call", {
+                            "agent_id": "job-search-agent",
+                            "tool": "fetch_naukri_jd_playwright",
+                            "status": "warning",
+                            "summary": "Naukri gated JD page from cloud IP (zero bypass). Stopping further JD fetches; scoring from collected snippets/SerpApi.",
+                        })
+                        playwright_unavailable = True
+                        break
                     payload = {"kind": "captcha_required", "url": jd.get("challenge_url"), "reason": "Naukri CAPTCHA detected while reading a job description. Solve manually, then click Resume."}
                     a2a_router.update_status(task.task_id, "input_required")
                     with get_conn() as conn:

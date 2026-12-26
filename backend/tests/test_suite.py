@@ -443,3 +443,55 @@ def test_search_falls_back_to_serpapi_when_playwright_missing(isolated_env, monk
     assert dispatched_ids == ["naukri:888888"]
 
 
+def test_headless_cloud_captcha_stops_playwright_without_dead_end(isolated_env, monkeypatch):
+    """In headless cloud mode (no visible browser), CAPTCHA stops Naukri hits (zero bypass) and proceeds cleanly."""
+    from app.a2a.router import a2a_router
+    from app.a2a.schemas import A2ATaskEnvelope
+    from app.agents import search_agent
+    from app.db import get_conn, utc_now_iso
+    from app.llm.model_router import model_router
+
+    now = utc_now_iso()
+    monkeypatch.setenv("SHOWCASE_MODE", "true")
+    monkeypatch.delenv("SERPAPI_API_KEY", raising=False)
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO profile(user_id, resume_filename, resume_raw_text, resume_sanitized_json, pii_redaction_report_json, updated_at) "
+            "VALUES ('default', 'cv.tex', 'raw', '{\"pii_redacted\": true, \"skills\": [\"Python\"], \"sanitized_text\": \"Python\"}', '{}', ?)",
+            (now,),
+        )
+        conn.execute(
+            "INSERT INTO expectations(user_id, target_roles_json, locations_json, work_modes_json, years_experience, yoe_upper_buffer, included_titles_json, excluded_titles_json, max_job_age_days, max_jd_reads_per_run, max_serpapi_calls_per_run, updated_at) "
+            "VALUES ('default', '[\"AI Engineer\"]', '[\"Bengaluru\"]', '[\"Remote\"]', 2.0, 1.5, '[]', '[]', 3, 5, 0, ?)",
+            (now,),
+        )
+        conn.execute("INSERT INTO runs(run_id, status, memory_snapshot_version, started_at) VALUES ('run_cap', 'running', 1, ?)", (now,))
+
+    monkeypatch.setattr(search_agent, "run_naukri_search_sync", lambda *a, **kw: {
+        "ok": True,
+        "challenge_detected": False,
+        "cards": [
+            {"job_id": "naukri:999999", "source": "playwright", "title": "AI Engineer", "company": "DemoCo", "company_norm": "democo", "location_badge": "Remote", "posted_age_days": 1, "apply_url": "https://www.naukri.com/job-listings-999999", "snippet": "Python AI Agents"},
+        ],
+    })
+    jd_calls = []
+
+    def gated_jd(*a, **kw):
+        jd_calls.append(1)
+        return {"ok": False, "challenge_detected": True, "challenge_url": "https://www.naukri.com/job-listings-999999"}
+
+    monkeypatch.setattr(search_agent, "fetch_naukri_jd_sync", gated_jd)
+    monkeypatch.setattr(model_router, "pick_model", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("skip planner")))
+
+    task = A2ATaskEnvelope(context_id="run_cap", from_agent="dashboard", to_agent="job-search-agent", skill_id="discover_jobs")
+    a2a_router.enqueue_task(task)
+    search_agent.handle_search_task(task, [])
+
+    with get_conn() as conn:
+        run_status = conn.execute("SELECT status FROM runs WHERE run_id='run_cap'").fetchone()["status"]
+    assert run_status != "input_required"
+    assert len(jd_calls) == 1
+    arts = a2a_router.list_artifacts("run_cap")
+    assert [j["job_id"] for j in arts[0]["parts"][0]["content"]["jobs"]] == ["naukri:999999"]
+
+
